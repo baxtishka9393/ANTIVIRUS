@@ -13,25 +13,51 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Prepare project files
+      - name: Prepare clean project
         run: |
-          if [ ! -f "settings.gradle.kts" ]; then
-            ZIP_FILE=$(find . -maxdepth 2 -iname "*v4*.zip" | head -n 1)
-            if [ -z "$ZIP_FILE" ]; then
-              ZIP_FILE=$(find . -maxdepth 2 -iname "*.zip" | head -n 1)
-            fi
-            if [ -n "$ZIP_FILE" ]; then
-              echo "Arxiv ochilmoqda: $ZIP_FILE"
-              unzip -o "$ZIP_FILE" -x ".github/*" -d .
-            fi
+          set -e
+          ZIP_FILE=$(find . -maxdepth 2 -iname "*v4*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -iname "*.zip" | head -n 1)
           fi
-          FOUND=$(find . -maxdepth 3 -name "settings.gradle.kts" | head -n 1)
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Arxiv topildi: $ZIP_FILE"
+            rm -rf /tmp/uzshield_build
+            mkdir -p /tmp/uzshield_build
+            unzip -oq "$ZIP_FILE" -d /tmp/uzshield_build
+            FOUND=$(find /tmp/uzshield_build -maxdepth 3 -name "settings.gradle.kts" | head -n 1)
+          else
+            FOUND=$(find "$GITHUB_WORKSPACE" -maxdepth 3 -name "settings.gradle.kts" | head -n 1)
+          fi
+
           if [ -z "$FOUND" ]; then
             echo "XATO: UzShield_Antivirus_Pro_v4.zip yoki settings.gradle.kts topilmadi!"
             ls -la
             exit 1
           fi
-          echo "PROJ_DIR=$(dirname "$FOUND")" >> $GITHUB_ENV
+
+          PROJ_DIR=$(dirname "$FOUND")
+          echo "Loyiha papkasi: $PROJ_DIR"
+          if [ ! -f "$PROJ_DIR/gradle.properties" ]; then
+            printf "android.useAndroidX=true\nkotlin.code.style=official\nandroid.nonTransitiveRClass=true\n" > "$PROJ_DIR/gradle.properties"
+          fi
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+
+      - name: Ensure Android SDK 34
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK_DIR"
+          if [ -n "$SDK_DIR" ]; then
+            SDKMGR=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+            if [ -n "$SDKMGR" ]; then
+              yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+              if [ ! -d "$SDK_DIR/platforms/android-34" ] || [ ! -d "$SDK_DIR/build-tools/34.0.0" ]; then
+                yes | "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
+              fi
+            fi
+            echo "sdk.dir=$SDK_DIR" > "${{ env.PROJ_DIR }}/local.properties"
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -46,10 +72,13 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJ_DIR }}
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/apk_out"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/apk_out/UzShield-Pro-v4.apk"
 
       - name: Upload UzShield Pro v4 APK
         uses: actions/upload-artifact@v4
         with:
           name: UzShield-Pro-v4-APK
-          path: ${{ env.PROJ_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          path: apk_out/UzShield-Pro-v4.apk
